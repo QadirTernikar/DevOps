@@ -1,4 +1,4 @@
-name: Production Deploy
+name: Full Deploy & Log Output
 
 on:
   push:
@@ -9,23 +9,21 @@ permissions:
   contents: read
 
 jobs:
-  deploy:
-    name: Deploy to Production Server
+  full-deploy:
     runs-on: ubuntu-latest
-    environment: production
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Repo
         uses: actions/checkout@v4
 
-      - name: Configure SSH
+      - name: Set up SSH key and known hosts
         run: |
           mkdir -p ~/.ssh
           echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_rsa
           chmod 600 ~/.ssh/id_rsa
           ssh-keyscan -H ${{ secrets.DEPLOY_HOST }} >> ~/.ssh/known_hosts
 
-      - name: Deploy Application
+      - name: Deploy to EC2 with Live Logging
         shell: bash
         run: |
           set -euo pipefail
@@ -34,43 +32,53 @@ jobs:
             set -euo pipefail
 
             echo "🔹 Updating system"
-            sudo apt-get update -y
+            sudo apt-get update -y | tee ~/apt-update.log
 
             echo "🔹 Installing dependencies"
-            sudo apt-get install -y nodejs npm git nginx
+            sudo apt-get install -y nodejs npm git nginx | tee ~/apt-install.log
 
-            echo "🔹 Node version"
-            node -v
-            npm -v
+            echo "🔹 Node & NPM versions"
+            node -v | tee ~/node-version.log
+            npm -v | tee ~/npm-version.log
+
+            echo "🔹 Configuring GitHub access"
+            git config --global credential.helper store
+            echo "https://${{ secrets.REPO_READ_TOKEN }}@github.com" > ~/.git-credentials
+            chmod 600 ~/.git-credentials
 
             echo "🔹 Cloning or updating repository"
             if [ -d "$HOME/DevOps/.git" ]; then
               cd $HOME/DevOps
               git reset --hard
-              git pull origin main
+              git pull origin main | tee ~/git-pull.log
             else
-              git clone https://github.com/AnuragChougule/DevOps.git $HOME/DevOps
+              git clone https://github.com/AnuragChougule/DevOps.git $HOME/DevOps | tee ~/git-clone.log
             fi
 
             echo "🔹 Backend setup"
             cd $HOME/DevOps/backend
-            npm ci
+            npm ci | tee ~/npm-install.log
 
-            echo "🔹 Blockchain (Ganache)"
+            echo "🔹 Starting Ganache (if not running)"
             if ! pgrep -f ganache-cli > /dev/null; then
               npm install -g ganache-cli
-              nohup ganache-cli -p 7545 > $HOME/ganache.log 2>&1 &
+              nohup ganache-cli -p 7545 > ~/ganache.log 2>&1 &
+              sleep 5
             fi
+            tail -n 20 ~/ganache.log || true
 
-            echo "🔹 Frontend deployment"
+            echo "🔹 Deploying frontend"
             sudo rm -rf /var/www/html/*
             sudo cp -r $HOME/DevOps/frontend/* /var/www/html/
             sudo systemctl restart nginx
+            sudo systemctl status nginx | tee ~/nginx-status.log
 
-            echo "🔹 Backend service"
+            echo "🔹 Starting backend (if not running)"
             if ! pgrep -f "npm start" > /dev/null; then
-              nohup npm start > $HOME/backend.log 2>&1 &
+              nohup npm start > ~/backend.log 2>&1 &
+              sleep 10
             fi
+            tail -n 20 ~/backend.log || true
 
-            echo "Deployment complete"
+            echo "Deployment completed successfully"
           EOF
