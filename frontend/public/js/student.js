@@ -1,23 +1,9 @@
-/*// Registration Form Submission
-document.getElementById("registerForm")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const user = {
-        firstName: document.getElementById("firstName").value,
-        lastName: document.getElementById("lastName").value,
-        srn: document.getElementById("srn").value,
-        mobileNumber: document.getElementById("mobileNumber").value,
-        email: document.getElementById("email").value,
-        password: document.getElementById("password").value,
-    };
-
-    const response = await fetch("http://127.0.0.1:5000/student/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(user),
-    });
-    const data = await response.json();
-    alert(data.message);
-});*/
+function apiBaseUrl() {
+    if (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") {
+        return `${window.location.protocol}//${window.location.hostname}:5000`;
+    }
+    return `${window.location.origin}/api`;
+}
 
 // Registration Form Submission
 document.getElementById("registerForm")?.addEventListener("submit", async (e) => {
@@ -67,11 +53,7 @@ document.getElementById("registerForm")?.addEventListener("submit", async (e) =>
 
     try {
         // Send data to the server
-        const baseURL = (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
-    ? "http://127.0.0.1:5000"
-    : "http://51.21.241.113:5000";
-
-    const response = await fetch(`${baseURL}/student/register`, {
+        const response = await fetch(`${apiBaseUrl()}/student/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(user),
@@ -95,11 +77,7 @@ document.getElementById("loginForm")?.addEventListener("submit", async (e) => {
         password: document.getElementById("password").value,
     };
 
-    const baseURL = (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
-    ? "http://127.0.0.1:5000"
-    : "http://51.21.241.113:5000";
-
-const response = await fetch(`${baseURL}/student/login`, {
+const response = await fetch(`${apiBaseUrl()}/student/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(user),
@@ -118,20 +96,23 @@ const response = await fetch(`${baseURL}/student/login`, {
 // Upload Document Form Submission
 document.getElementById("uploadForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const token = localStorage.getItem("token");
+    if (!token) {
+        window.location.href = "login.html";
+        return;
+    }
+
     const formData = new FormData();
     formData.append("document", document.getElementById("document").files[0]);
-    formData.append("studentId", localStorage.getItem("userId"));
-
-    const baseURL = (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
-    ? "http://127.0.0.1:5000"
-    : "http://51.21.241.113:5000";
 
 try {
-    const response = await fetch(`${baseURL}/student/upload`, {
+    const response = await fetch(`${apiBaseUrl()}/student/upload`, {
         method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
         body: formData,
     });
     const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Failed to upload document");
     alert(data.message);
 } catch (err) {
     console.error("Error uploading document:", err);
@@ -142,15 +123,21 @@ try {
 
 
 document.addEventListener("DOMContentLoaded", async () => {
-    const tableBody = document.getElementById("documentTable").querySelector("tbody");
+    const table = document.getElementById("documentTable");
+    if (!table) return;
+    const tableBody = table.querySelector("tbody");
+    const token = localStorage.getItem("token");
+    const userId = localStorage.getItem("userId");
+    if (!token || !userId) {
+        window.location.href = "login.html";
+        return;
+    }
 
     try {
-        const baseURL = (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
-    ? "http://127.0.0.1:5000"
-    : "http://51.21.241.113:5000";
-
-const userId = localStorage.getItem("userId");
-const response = await fetch(`${baseURL}/student/documents/${userId}`);
+const response = await fetch(`${apiBaseUrl()}/student/documents/${userId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+});
+if (!response.ok) throw new Error("Failed to fetch student documents");
 const documents = await response.json();
 
 

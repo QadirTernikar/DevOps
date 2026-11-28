@@ -1,0 +1,8 @@
+{
+  "overrides": {
+    "tmp": "0.2.7"
+  },
+  "devDependencies": {
+    "solc": "0.8.36"
+  }
+}

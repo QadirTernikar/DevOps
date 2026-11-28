@@ -1,21 +1,26 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
 
-contract DocumentValidation {
-    // Mapping to store submitted document hashes
-    mapping(bytes32 => bool) private documents;
+contract DocumentVerification {
+    bytes32[] private documentHashes;
+    mapping(bytes32 => bool) private documentExists;
 
-    // Event to log document submission
-    event DocumentSubmitted(bytes32 indexed documentHash);
+    event DocumentSubmitted(bytes32 documentHash);
 
-    // Function to submit a document
-    function submitDocument(bytes32 documentHash) public {
-        require(!documents[documentHash], "Document already exists");
+    function submitDocument(bytes32 documentHash) public returns (bool) {
+        require(!documentExists[documentHash], "Document already exists");
 
-        // Store the document hash
-        documents[documentHash] = true;
-
-        // Emit the event
+        documentHashes.push(documentHash);
+        documentExists[documentHash] = true;
         emit DocumentSubmitted(documentHash);
+        return true;
+    }
+
+    function getDocumentCount() public view returns (uint256) {
+        return documentHashes.length;
+    }
+
+    function isDocumentExists(bytes32 documentHash) public view returns (bool) {
+        return documentExists[documentHash];
     }
 }
