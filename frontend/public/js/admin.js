@@ -1,12 +1,22 @@
+function apiBaseUrl() {
+    if (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") {
+        return `${window.location.protocol}//${window.location.hostname}:5000`;
+    }
+    return `${window.location.origin}/api`;
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
     const tableBody = document.getElementById("adminTable").querySelector("tbody");
+    const token = localStorage.getItem("adminToken");
+    if (!token) {
+        window.location.href = "admin_login.html";
+        return;
+    }
 
     try {
-        const baseURL = (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
-    ? "http://127.0.0.1:5000"
-    : "http://51.21.241.113:5000";
-
-const response = await fetch(`${baseURL}/admin/documents`);
+const response = await fetch(`${apiBaseUrl()}/admin/documents`, {
+    headers: { Authorization: `Bearer ${token}` },
+});
 
         if (!response.ok) {
             throw new Error("Failed to fetch documents");
@@ -19,7 +29,10 @@ const response = await fetch(`${baseURL}/admin/documents`);
 
             // Student Details
             const studentCell = document.createElement("td");
-            studentCell.textContent = `${doc.studentId.firstName} ${doc.studentId.lastName} (${doc.studentId.email})`;
+            const student = doc.studentId;
+            studentCell.textContent = student
+                ? `${student.firstName} ${student.lastName} (${student.email})`
+                : "Unknown student";
             row.appendChild(studentCell);
 
             // Document Link
@@ -47,9 +60,8 @@ const response = await fetch(`${baseURL}/admin/documents`);
             if (doc.status === "Pending") {
                 const verifyButton = document.createElement("button");
                 verifyButton.textContent = "Verify";
-                verifyButton.onclick = () => handleAction(doc._id, "verify", row, verifyButton, rejectButton);
-
                 const rejectButton = document.createElement("button");
+                verifyButton.onclick = () => handleAction(doc._id, "verify", row, verifyButton, rejectButton);
                 rejectButton.textContent = "Reject";
                 rejectButton.onclick = () => handleAction(doc._id, "reject", row, verifyButton, rejectButton);
 
@@ -72,18 +84,17 @@ const response = await fetch(`${baseURL}/admin/documents`);
 
 async function handleAction(docId, action, row, verifyButton, rejectButton) {
     try {
-        const baseURL = (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
-    ? "http://127.0.0.1:5000"
-    : "http://51.21.241.113:5000";
-
-        const url = `${baseURL}/admin/${action}/${docId}`;
+        const url = `${apiBaseUrl()}/admin/${action}/${docId}`;
         const method = action === "verify" ? "POST" : "DELETE";
 
         // Disable buttons to prevent duplicate requests
         verifyButton.disabled = true;
         rejectButton.disabled = true;
 
-        const response = await fetch(url, { method });
+        const response = await fetch(url, {
+            method,
+            headers: { Authorization: `Bearer ${localStorage.getItem("adminToken")}` },
+        });
         const data = await response.json();
 
         if (response.ok) {

@@ -1,7 +1,10 @@
-name: Full Deploy & Log Output
+name: Test and Deploy
 
 on:
   push:
+    branches:
+      - main
+  pull_request:
     branches:
       - main
 
@@ -9,21 +12,81 @@ permissions:
   contents: read
 
 jobs:
-  full-deploy:
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Run backend tests
+        working-directory: backend
+        run: npm test
+
+  contract-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Solidity compiler
+        run: npm ci --prefix truffle
+
+      - name: Start local blockchain
+        run: |
+          npx --yes ganache@7.9.2 --server.port 7545 > /tmp/ganache.log 2>&1 &
+          for attempt in {1..30}; do
+            if curl --silent --fail -X POST http://127.0.0.1:7545 \
+              -H 'Content-Type: application/json' \
+              --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl --silent --fail -X POST http://127.0.0.1:7545 \
+            -H 'Content-Type: application/json' \
+            --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' >/dev/null
+
+      - name: Compile contracts
+        working-directory: truffle
+        run: npx --yes truffle@5.11.5 compile
+
+      - name: Run contract tests
+        working-directory: truffle
+        run: npx --yes truffle@5.11.5 test
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [backend-tests, contract-tests]
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Repo
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up SSH key and known hosts
+      - name: Set up SSH access
         run: |
           mkdir -p ~/.ssh
           echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_rsa
           chmod 600 ~/.ssh/id_rsa
           ssh-keyscan -H ${{ secrets.DEPLOY_HOST }} >> ~/.ssh/known_hosts
 
-      - name: Deploy to EC2 with Live Logging
+      - name: Deploy to EC2
         shell: bash
         run: |
           set -euo pipefail
@@ -31,54 +94,48 @@ jobs:
           ssh ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }} << 'EOF'
             set -euo pipefail
 
-            echo "🔹 Updating system"
-            sudo apt-get update -y | tee ~/apt-update.log
+            sudo apt-get update -y
+            sudo apt-get install -y ca-certificates curl gnupg git nginx
+            curl --fail --silent --show-error --location https://deb.nodesource.com/setup_20.x \
+              --output /tmp/nodesource_setup.sh
+            sudo -E bash /tmp/nodesource_setup.sh
+            sudo apt-get install -y nodejs
+            node --version
+            npm --version
 
-            echo "🔹 Installing dependencies"
-            sudo apt-get install -y nodejs npm git nginx | tee ~/apt-install.log
-
-            echo "🔹 Node & NPM versions"
-            node -v | tee ~/node-version.log
-            npm -v | tee ~/npm-version.log
-
-            echo "🔹 Configuring GitHub access"
-            git config --global credential.helper store
-            echo "https://${{ secrets.REPO_READ_TOKEN }}@github.com" > ~/.git-credentials
-            chmod 600 ~/.git-credentials
-
-            echo "🔹 Cloning or updating repository"
             if [ -d "$HOME/DevOps/.git" ]; then
-              cd $HOME/DevOps
-              git reset --hard
-              git pull origin main | tee ~/git-pull.log
+              cd "$HOME/DevOps"
+              git remote set-url origin https://github.com/QadirTernikar/DevOps.git
+              git fetch --prune origin main
+              git checkout -B main origin/main
             else
-              git clone https://github.com/AnuragChougule/DevOps.git $HOME/DevOps | tee ~/git-clone.log
+              git clone https://github.com/QadirTernikar/DevOps.git "$HOME/DevOps"
             fi
 
-            echo "🔹 Backend setup"
-            cd $HOME/DevOps/backend
-            npm ci | tee ~/npm-install.log
+            cd "$HOME/DevOps/backend"
+            npm ci
 
-            echo "🔹 Starting Ganache (if not running)"
-            if ! pgrep -f ganache-cli > /dev/null; then
-              npm install -g ganache-cli
-              nohup ganache-cli -p 7545 > ~/ganache.log 2>&1 &
-              sleep 5
-            fi
-            tail -n 20 ~/ganache.log || true
+            sudo cp -r "$HOME/DevOps/frontend/." /var/www/html/
+            sudo cp "$HOME/DevOps/deploy/nginx.conf" /etc/nginx/sites-available/default
+            sudo nginx -t
+            sudo systemctl reload nginx
+            sudo tee /etc/systemd/system/devops-backend.service >/dev/null <<UNIT
+          [Unit]
+          Description=DevOps document verification backend
+          After=network.target
 
-            echo "🔹 Deploying frontend"
-            sudo rm -rf /var/www/html/*
-            sudo cp -r $HOME/DevOps/frontend/* /var/www/html/
-            sudo systemctl restart nginx
-            sudo systemctl status nginx | tee ~/nginx-status.log
+          [Service]
+          Type=simple
+          User=$(whoami)
+          WorkingDirectory=$HOME/DevOps/backend
+          ExecStart=/usr/bin/npm start
+          Restart=on-failure
 
-            echo "🔹 Starting backend (if not running)"
-            if ! pgrep -f "npm start" > /dev/null; then
-              nohup npm start > ~/backend.log 2>&1 &
-              sleep 10
-            fi
-            tail -n 20 ~/backend.log || true
-
-            echo "Deployment completed successfully"
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+            sudo systemctl daemon-reload
+            sudo systemctl enable devops-backend
+            sudo systemctl restart devops-backend
+            sudo systemctl --no-pager --full status devops-backend
           EOF

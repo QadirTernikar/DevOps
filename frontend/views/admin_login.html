@@ -111,15 +111,27 @@
         </form>
     </div>
     <script>
-        document.getElementById("adminLoginForm").addEventListener("submit", (e) => {
+        document.getElementById("adminLoginForm").addEventListener("submit", async (e) => {
             e.preventDefault();
-            const username = document.getElementById("adminUsername").value;
-            const password = document.getElementById("adminPassword").value;
-
-            if (username === "admin" && password === "admin") {
+            try {
+                const apiUrl = window.location.hostname === "localhost" ||
+                    window.location.hostname === "127.0.0.1"
+                    ? `${window.location.protocol}//${window.location.hostname}:5000`
+                    : `${window.location.origin}/api`;
+                const response = await fetch(`${apiUrl}/admin/login`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        username: document.getElementById("adminUsername").value,
+                        password: document.getElementById("adminPassword").value,
+                    }),
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || "Invalid login credentials");
+                localStorage.setItem("adminToken", data.token);
                 window.location.href = "admin.html";
-            } else {
-                alert("Invalid login credentials");
+            } catch (error) {
+                alert(error.message);
             }
         });
     </script>
